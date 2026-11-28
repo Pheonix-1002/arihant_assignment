@@ -1,4 +1,5 @@
-"""Project 3 UI. Full-history fetch + quick-zoom range buttons."""
+"""Project 3 UI. Full-history fetch + quick-zoom range buttons +
+searchable company dropdown."""
 
 import streamlit as st
 import plotly.graph_objects as go
@@ -8,7 +9,67 @@ from project3_charts import data, indicators, trend, patterns, confluence
 from shared.narrative import NarrativeEngine
 
 
-# Every chart window pulls from the same 2-year fetch. `None` = full.
+# ---------------------------------------------------------------
+# Company / ticker registry (major NSE names + indices)
+# ---------------------------------------------------------------
+SYMBOLS = {
+    "Adani Enterprises":           "ADANIENT.NS",
+    "Adani Ports":                 "ADANIPORTS.NS",
+    "Apollo Hospitals":            "APOLLOHOSP.NS",
+    "Arihant Capital Markets":     "ARIHANTCAP.NS",
+    "Asian Paints":                "ASIANPAINT.NS",
+    "Axis Bank":                   "AXISBANK.NS",
+    "Bajaj Auto":                  "BAJAJ-AUTO.NS",
+    "Bajaj Finance":               "BAJFINANCE.NS",
+    "Bank Nifty Index":            "^NSEBANK",
+    "Bharat Petroleum":            "BPCL.NS",
+    "Bharti Airtel":               "BHARTIARTL.NS",
+    "Britannia Industries":        "BRITANNIA.NS",
+    "Cipla":                       "CIPLA.NS",
+    "Coal India":                  "COALINDIA.NS",
+    "Divi's Laboratories":         "DIVISLAB.NS",
+    "Dr Reddy's Laboratories":     "DRREDDY.NS",
+    "Eicher Motors":               "EICHERMOT.NS",
+    "Grasim Industries":           "GRASIM.NS",
+    "HCL Technologies":            "HCLTECH.NS",
+    "HDFC Bank":                   "HDFCBANK.NS",
+    "HDFC Life Insurance":         "HDFCLIFE.NS",
+    "Hero MotoCorp":               "HEROMOTOCO.NS",
+    "Hindalco Industries":         "HINDALCO.NS",
+    "Hindustan Unilever":          "HUL.NS",
+    "ICICI Bank":                  "ICICIBANK.NS",
+    "ITC":                         "ITC.NS",
+    "IndiGo (InterGlobe Aviation)": "INDIGO.NS",
+    "IndusInd Bank":               "INDUSINDBK.NS",
+    "Infosys":                     "INFY.NS",
+    "JSW Steel":                   "JSWSTEEL.NS",
+    "Kotak Mahindra Bank":         "KOTAKBANK.NS",
+    "Larsen & Toubro":             "LT.NS",
+    "Mahindra & Mahindra":         "M&M.NS",
+    "Maruti Suzuki":               "MARUTI.NS",
+    "NIFTY 50 Index":              "^NSEI",
+    "NTPC":                        "NTPC.NS",
+    "Nestle India":                "NESTLEIND.NS",
+    "ONGC":                        "ONGC.NS",
+    "Power Grid":                  "POWERGRID.NS",
+    "Reliance Industries":         "RELIANCE.NS",
+    "SBI Life Insurance":          "SBILIFE.NS",
+    "State Bank of India":         "SBIN.NS",
+    "Sun Pharmaceutical":          "SUNPHARMA.NS",
+    "TCS":                         "TCS.NS",
+    "Tata Consumer Products":      "TATACONSUM.NS",
+    "Tata Motors":                 "TATAMOTORS.NS",
+    "Tata Steel":                  "TATASTEEL.NS",
+    "Tech Mahindra":               "TECHM.NS",
+    "Titan Company":               "TITAN.NS",
+    "UltraTech Cement":            "ULTRACEMCO.NS",
+    "UPL":                         "UPL.NS",
+    "Wipro":                       "WIPRO.NS",
+}
+
+DEFAULT_COMPANY = "Reliance Industries"
+
+# Chart window -> number of trading bars. `None` = full history.
 RANGE_BARS = {
     "1W":    5,
     "1M":    22,
@@ -28,13 +89,29 @@ def load_data(symbol: str, period: str):
     return data.fetch(symbol=symbol, period=period)
 
 
+def _pick_symbol() -> str:
+    """Searchable company dropdown. Type to filter as you type,
+    or scroll to browse. Returns the Yahoo Finance ticker."""
+    companies = sorted(SYMBOLS.keys())
+    default_idx = (
+        companies.index(DEFAULT_COMPANY)
+        if DEFAULT_COMPANY in companies else 0
+    )
+    company = st.selectbox(
+        "Company",
+        companies,
+        index=default_idx,
+        format_func=lambda c: c,
+    )
+    return SYMBOLS[company]
+
+
 def render():
     st.title("Project 3 - AI Chart Intelligence")
 
     with st.sidebar:
         st.subheader("Chart settings")
-        symbol = st.text_input("Symbol", value="RELIANCE.NS",
-                               help="e.g. RELIANCE.NS, TCS.NS")
+        symbol = _pick_symbol()
         show_ma = st.checkbox("Moving averages", value=True)
         show_bb = st.checkbox("Bollinger Bands", value=False)
         show_st = st.checkbox("Supertrend", value=False)
