@@ -39,12 +39,6 @@ def render():
         show_bb = st.checkbox("Bollinger Bands", value=False)
         show_st = st.checkbox("Supertrend", value=False)
         show_vwap = st.checkbox("VWAP", value=False)
-        rangeslider = st.checkbox(
-            "Plotly range slider (drag to zoom)",
-            value=False,
-            help="Optional free-form zoom. The 1W–Full buttons above "
-                 "the chart are usually faster.",
-        )
 
     # ---- fetch 2 years ONCE for indicator warmup ----
     try:
@@ -159,7 +153,7 @@ def render():
     fig.add_hline(y=30, line_dash="dot", line_color="green", row=3, col=1)
     fig.update_layout(
         height=760,
-        xaxis_rangeslider_visible=rangeslider,
+        xaxis_rangeslider_visible=False,
         margin=dict(l=20, r=20, t=40, b=20),
         legend=dict(orientation="h", y=1.06, x=0),
     )
