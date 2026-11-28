@@ -1,4 +1,4 @@
-"""Project 3 UI."""
+"""Project 3 UI. Full-history fetch + quick-zoom range buttons."""
 
 import streamlit as st
 import plotly.graph_objects as go
@@ -6,6 +6,21 @@ from plotly.subplots import make_subplots
 
 from project3_charts import data, indicators, trend, patterns, confluence
 from shared.narrative import NarrativeEngine
+
+
+# Every chart window pulls from the same 2-year fetch. `None` = full.
+RANGE_BARS = {
+    "1W":    5,
+    "1M":    22,
+    "3M":    66,
+    "6M":    130,
+    "1Y":    252,
+    "Full":  None,
+}
+
+# 2 years ~ 504 trading bars: comfortably above SMA200's 200-bar
+# minimum, ADX(14)'s ~28, Supertrend(10)'s ~20, MACD(12,26,9)'s ~35.
+WARMUP_PERIOD = "2y"
 
 
 @st.cache_data(ttl=600, show_spinner="Loading OHLCV data...")
@@ -20,39 +35,78 @@ def render():
         st.subheader("Chart settings")
         symbol = st.text_input("Symbol", value="RELIANCE.NS",
                                help="e.g. RELIANCE.NS, TCS.NS")
-        period = st.selectbox("Period", ["1y", "2y", "6mo"], index=0)
         show_ma = st.checkbox("Moving averages", value=True)
         show_bb = st.checkbox("Bollinger Bands", value=False)
         show_st = st.checkbox("Supertrend", value=False)
         show_vwap = st.checkbox("VWAP", value=False)
+        rangeslider = st.checkbox(
+            "Plotly range slider (drag to zoom)",
+            value=False,
+            help="Optional free-form zoom. The 1W–Full buttons above "
+                 "the chart are usually faster.",
+        )
 
+    # ---- fetch 2 years ONCE for indicator warmup ----
     try:
-        df = load_data(symbol, period)
+        df_full = load_data(symbol, WARMUP_PERIOD)
     except Exception as e:
         st.error(f"Could not load {symbol}: {e}")
         return
-    if df is None or len(df) < 30:
-        st.error("Insufficient data.")
+    if df_full is None or len(df_full) < 30:
+        st.error("Insufficient data for analysis.")
         return
 
-    src = df.attrs.get("source", "unknown")
-    df = indicators.compute_all(df)
-    t = trend.classify(df)
-    c = confluence.evaluate(df)
-    pr = patterns.support_resistance(df)
-    cs = patterns.candlesticks(df, lookback=10)
-    last = df.iloc[-1]
-    st.caption(f"Data source: {src}")
+    src = df_full.attrs.get("source", "unknown")
 
-    # ---- metrics row ----
+    # ---- compute indicators / trend / confluence on FULL history ----
+    df_full = indicators.compute_all(df_full)
+    t = trend.classify(df_full)
+    c = confluence.evaluate(df_full)
+    pr = patterns.support_resistance(df_full)
+
+    # ---- quick-zoom buttons above the chart ----
+    st.subheader("Price chart")
+    top_row = st.columns([1, 6])
+    with top_row[0]:
+        st.caption("Window")
+    with top_row[1]:
+        selected = st.radio(
+            "Window",
+            list(RANGE_BARS.keys()),
+            index=len(RANGE_BARS) - 1,     # default = Full
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+
+    # ---- slice for the visible window (indicators already computed) ----
+    n_requested = RANGE_BARS[selected]
+    if n_requested is None:
+        df = df_full
+        n_bars = len(df_full)
+    else:
+        n_bars = min(n_requested, len(df_full))
+        df = df_full.tail(n_bars)
+
+    # ---- candlestick classification over FULL df (needs predecessors)
+    #      but only report the visible window ----
+    cs = patterns.candlesticks(df_full, lookback=n_bars)
+
+    last = df.iloc[-1]
+
+    st.caption(
+        f"Data source: {src} · showing last {n_bars} of "
+        f"{len(df_full)} bars ({selected} view); indicators, trend and "
+        f"confluence computed on all {len(df_full)} bars."
+    )
+
+    # ---- metrics ----
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Close", f"{last['close']:.2f}")
     c2.metric("Trend", t[0], f"{t[1]} strength")
     c3.metric("Confluence", f"{c['agreement']}/5", c["bias"])
     c4.metric("RSI", f"{last['rsi']:.1f}")
 
-    # ---- price chart ----
-    st.subheader("Price chart")
+    # ---- chart ----
     fig = make_subplots(
         rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.03,
         row_heights=[0.6, 0.2, 0.2],
@@ -103,9 +157,12 @@ def render():
                   row=3, col=1)
     fig.add_hline(y=70, line_dash="dot", line_color="red", row=3, col=1)
     fig.add_hline(y=30, line_dash="dot", line_color="green", row=3, col=1)
-    fig.update_layout(height=760, xaxis_rangeslider_visible=False,
-                      margin=dict(l=20, r=20, t=40, b=20),
-                      legend=dict(orientation="h", y=1.06, x=0))
+    fig.update_layout(
+        height=760,
+        xaxis_rangeslider_visible=rangeslider,
+        margin=dict(l=20, r=20, t=40, b=20),
+        legend=dict(orientation="h", y=1.06, x=0),
+    )
     fig.update_yaxes(range=[0, 100], row=3, col=1)
     st.plotly_chart(fig, use_container_width=True)
 
@@ -136,18 +193,17 @@ def render():
         st.markdown(f"- **Supertrend:** "
                     f"{'up' if last['st_dir'] == 1 else 'down'}")
         vol_ratio = (last["volume"]
-                     / df["volume"].rolling(20).mean().iloc[-1])
+                     / df_full["volume"].rolling(20).mean().iloc[-1])
         st.markdown(f"- **Volume vs 20d:** {vol_ratio:.2f}x")
         if pr["support"]:
             st.markdown(f"- **Support:** {pr['support']}")
         if pr["resistance"]:
             st.markdown(f"- **Resistance:** {pr['resistance']}")
 
-    # ---- candlestick classification (every bar described) ----
-    st.subheader("Candlestick classification (last 10 bars)")
+    # ---- candlestick classification ----
+    st.subheader(f"Candlestick classification (last {n_bars} bars)")
     st.caption(
-        "**★** marks a named pattern (reversal, continuation or "
-        "indecision). **·** marks a shape description used when no "
+        "**★** named pattern · **·** shape description when no "
         "canonical pattern applies. Every bar is classified."
     )
     if cs:
@@ -171,7 +227,7 @@ def render():
     ne = NarrativeEngine(use_llm=True)
     recent_patterns = [r["summary"] for r in cs if r["has_pattern"]][-3:]
     pattern_hint = ("; ".join(recent_patterns) if recent_patterns
-                    else "no canonical patterns in the last 10 bars")
+                    else "no canonical patterns in the visible window")
     narrative = ne.synthesize(
         "Bias is {bias} ({strength}). Trend groups aligned: "
         "{agree} of 5. Key resistance: {res}. Support: {sup}. "
