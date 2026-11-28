@@ -40,16 +40,18 @@ def render():
     t = trend.classify(df)
     c = confluence.evaluate(df)
     pr = patterns.support_resistance(df)
-    cs = patterns.candlesticks(df)
+    cs = patterns.candlesticks(df, lookback=10)
     last = df.iloc[-1]
     st.caption(f"Data source: {src}")
 
+    # ---- metrics row ----
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Close", f"{last['close']:.2f}")
     c2.metric("Trend", t[0], f"{t[1]} strength")
     c3.metric("Confluence", f"{c['agreement']}/5", c["bias"])
     c4.metric("RSI", f"{last['rsi']:.1f}")
 
+    # ---- price chart ----
     st.subheader("Price chart")
     fig = make_subplots(
         rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.03,
@@ -91,8 +93,8 @@ def render():
                       line_color="red",
                       annotation_text=f"Resistance {pr['resistance']}",
                       row=1, col=1)
-    colors = ["green" if c_ >= o_ else "red"
-              for o_, c_ in zip(df["open"], df["close"])]
+    colors = ["green" if cc >= oo else "red"
+              for oo, cc in zip(df["open"], df["close"])]
     fig.add_trace(go.Bar(x=df.index, y=df["volume"], name="Volume",
                          marker_color=colors, showlegend=False),
                   row=2, col=1)
@@ -107,6 +109,7 @@ def render():
     fig.update_yaxes(range=[0, 100], row=3, col=1)
     st.plotly_chart(fig, use_container_width=True)
 
+    # ---- confluence ----
     st.subheader("Confluence engine")
     col1, col2 = st.columns(2)
     with col1:
@@ -140,24 +143,45 @@ def render():
         if pr["resistance"]:
             st.markdown(f"- **Resistance:** {pr['resistance']}")
 
+    # ---- candlestick classification (every bar described) ----
+    st.subheader("Candlestick classification (last 10 bars)")
+    st.caption(
+        "**★** marks a named pattern (reversal, continuation or "
+        "indecision). **·** marks a shape description used when no "
+        "canonical pattern applies. Every bar is classified."
+    )
     if cs:
-        st.subheader("Candlestick patterns (last 5 bars)")
-        st.table([{"Pattern": p[0],
-                   "Bar": str(df.index[p[1]].date()),
-                   "Meaning": p[2]} for p in cs])
+        table_rows = []
+        for r in cs:
+            marker = "★" if r["has_pattern"] else "·"
+            table_rows.append({
+                "": marker,
+                "Date": r["date"],
+                "Close": f"{r['close']:.2f}",
+                "Direction": r["direction"].capitalize(),
+                "Classification": r["summary"],
+            })
+        st.dataframe(table_rows, use_container_width=True,
+                     hide_index=True)
     else:
-        st.caption("No candlestick patterns detected.")
+        st.caption("Insufficient data for pattern analysis.")
 
+    # ---- AI Lens ----
     st.subheader("AI Lens")
     ne = NarrativeEngine(use_llm=True)
+    recent_patterns = [r["summary"] for r in cs if r["has_pattern"]][-3:]
+    pattern_hint = ("; ".join(recent_patterns) if recent_patterns
+                    else "no canonical patterns in the last 10 bars")
     narrative = ne.synthesize(
         "Bias is {bias} ({strength}). Trend groups aligned: "
         "{agree} of 5. Key resistance: {res}. Support: {sup}. "
+        "Recent candlestick context: {pats}. "
         "Invalidation: close below {sup}.",
         {
             "bias": c["bias"], "strength": c["strength"],
             "agree": c["agreement"], "res": pr["resistance"],
-            "sup": pr["support"], "confidence": c["strength"],
+            "sup": pr["support"], "pats": pattern_hint,
+            "confidence": c["strength"],
         })
     st.info(narrative["text"])
     st.caption(f"Source: {narrative['source']}")
